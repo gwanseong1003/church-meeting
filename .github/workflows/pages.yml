@@ -15,16 +15,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  # 2026-11-28: 한 작업 안에서 업로드 직후 deploy-pages가 아티팩트를 못 찾는 실패(Found 0 artifact(s))가 반복돼
+  # 공식 템플릿처럼 build(업로드)와 deploy 작업으로 나눔
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
