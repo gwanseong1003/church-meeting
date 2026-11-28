@@ -118,6 +118,7 @@
   .dept-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .lock-hint{font-size:12px;color:var(--muted);margin:4px 0 0}
   .search input{flex:1}
+  .search select{flex:0 0 auto;width:auto;max-width:45%}
   .related-cand{border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:6px;display:flex;gap:8px;align-items:flex-start}
   .related-cand input{margin-top:4px}
   .meta-line{font-size:13px;color:var(--muted)}
@@ -173,7 +174,7 @@
 const API_URL = 'https://script.google.com/macros/s/AKfycbx1EqEWcLeOX4ldD4JSwbm1pwFsgwBJHx6p1ozx5k2ThRUKI4WU1C5IzkByVg9l1p3x/exec';
 
 /* 앱 버전 — 고칠 때마다 올린다(상태.md 「현재 버전」과 같게) */
-const APP_VERSION = 'v3.9';
+const APP_VERSION = 'v3.10';
 document.getElementById('hVer').textContent = APP_VERSION;
 
 /* ───────── 상태 ───────── */
@@ -302,8 +303,7 @@ async function renderList(){
     <div class="actions" style="margin:0 0 12px">
       <button class="btn primary" onclick="go('new')">＋ 새 회의록</button>
     </div>
-    <div class="chips" id="deptChips"></div>
-    <div class="search"><input type="text" id="q" placeholder="제목·참석자·내용 검색" oninput="drawList()"></div>
+    <div class="search"><select id="deptSel" onchange="setDept(this.value)" aria-label="부서"></select><input type="text" id="q" placeholder="제목·참석자·내용 검색" oninput="drawList()"></div>
     <div id="listBox"><div class="empty">불러오는 중…</div></div>`;
   try{
     const r = await api('list',{limit:300});
@@ -328,14 +328,15 @@ function matches(d,q){
 // v3.1: 부서 고르기(이 기기에 기억). '' = 전체, '-' = 부서 미지정(옛 회의록)
 let deptFilter=''; try{ deptFilter=localStorage.getItem('mm_dept_filter')||''; }catch(e){}
 function setDept(k){ deptFilter=k; try{ localStorage.setItem('mm_dept_filter',k); }catch(e){} drawList(); }
+// v3.10: 부서 칩 → 드롭다운(부서가 늘어 칩이 화면을 많이 차지함)
 function drawChips(){
-  const el=$('#deptChips'); if(!el) return;
+  const el=$('#deptSel'); if(!el) return;
   const cnt=k=>S.items.filter(d=>(d.dept||'-')===k).length;
   const none=cnt('-');
   if(deptFilter && deptFilter!=='-' && !DEPTS.includes(deptFilter)) deptFilter='';
   if(deptFilter==='-' && !none) deptFilter='';
-  const chip=(k,label,n)=>`<button class="chip${deptFilter===k?' on':''}" onclick="setDept('${k}')">${esc(label)}${n!==undefined?`<small>${n}</small>`:''}</button>`;
-  el.innerHTML=chip('','전체',S.items.length)+DEPTS.map(x=>chip(x,x,cnt(x))).join('')+(none?chip('-','부서 미지정',none):'');
+  const opt=(k,label,n)=>`<option value="${esc(k)}"${deptFilter===k?' selected':''}>${esc(label)} (${n})</option>`;
+  el.innerHTML=opt('','전체 부서',S.items.length)+DEPTS.map(x=>opt(x,x,cnt(x))).join('')+(none?opt('-','부서 미지정',none):'');
 }
 function drawList(){
   drawChips();
