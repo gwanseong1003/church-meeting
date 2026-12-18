@@ -51,6 +51,7 @@ function doPost(e) {
       case 'get':     return json_({ ok: true, item: outDoc_(openDoc_(body.id, body.docPass)) });
       case 'analyze': return json_({ ok: true, result: analyze_(body) });
       case 'bulletize': return json_({ ok: true, speakers: bulletize_(body) });
+      case 'regroup': return json_({ ok: true, result: regroup_(body) });
       case 'reanalyze': openDoc_(body.id, body.docPass); return json_({ ok: true, item: outDoc_(reanalyze_(body)) });
       case 'save':    return json_({ ok: true, id: saveDoc_(body) });
       case 'update':  return json_({ ok: true, id: updateDoc_(body) });
@@ -610,6 +611,45 @@ function bulletize_(body) {
   }
   if (!parsed) throw new Error('AI 응답을 해석하지 못했습니다: ' + (lastErr && lastErr.message));
   return (parsed.speakers || []).map(x => ({ speaker: String(x.speaker || ''), text: (x.lines || []).map(l => String(l).replace(/^\s*[•\-·]\s*/, '').trim()).filter(Boolean).join('\n') }));
+}
+
+// v3.13: 사용자가 고친 「1. 개인별 발언」을 기준으로 2~4단(주제별·종합 제안·확인 필요)만 다시 만든다.
+//        결과는 화면에만 넣고 저장은 사용자가 확인 후(DB를 건드리지 않음). 1단·5단은 그대로.
+//        채록문은 참고로만 보내고, 채록문과 다르면 고친 발언을 따르게 한다(사용자가 바로잡은 내용이 우선).
+const REGROUP_PROMPT = [
+  '당신은 한국어 회의록 편집자입니다. 사용자가 직접 고친 「개인별 발언 정리」(speakers)를 기준으로 회의록의 topics·proposals·checks를 새로 만듭니다.',
+  '',
+  '가장 중요한 규칙: speakers는 사용자가 바로잡은 최종본이다. 채록문(rawText)과 내용이 다르면 반드시 speakers를 따른다. 채록문은 speakers에 요약된 발언의 맥락·순서를 이해하는 참고로만 쓰고, speakers와 어긋나는 내용을 채록문에서 가져오지 않는다.',
+  '',
+  '공통 규칙: 주어진 내용만 쓰고 지어내지 않는다. 발화자 라벨·이름은 speakers에 적힌 그대로 쓴다. 평서문, 존대 없이 개조식("~함", "~필요", "~제안"). 숫자·날짜·금액·고유명사·[?] 표시는 그대로 둔다.',
+  '',
+  'B. topics (주제별 정리): 내용을 주제로 묶어 4~10개. title은 짧은 명사구. items는 한 줄짜리 문장 배열이고 각 줄 끝에 출처를 "(발화자 3)" 형식으로 붙인다(speakers의 speaker 값 그대로, 여럿이면 "(발화자 1, 3)"). 결론·공통 제안이 있으면 마지막 줄을 "→ "로 시작해 적는다.',
+  'C. proposals (종합 제안): 결정·제안·다음 할 일. item은 짧은 명사구, action은 구체 실행 내용(담당·기한·수치 포함). 보통 3~8개.',
+  'D. checks (확인이 필요한 사항): 판독이 불확실해 추정한 부분([?] 표시 등). 기존 checks(prevChecks) 중 speakers에서 이미 바로잡혀 더는 해당하지 않는 줄은 빼고, 아직 해당하는 줄은 남긴다. 새로 생긴 [?]가 있으면 추가. 없으면 빈 배열.',
+  'materials([자료 N])가 주어지면 그 내용이 발언과 이어질 때 topics·proposals 출처에 "(자료 N)"을 붙인다. materials 자체는 출력하지 않는다.',
+  '',
+  '출력은 JSON 하나만: {"topics":[{"title":"","items":[""]}],"proposals":[{"item":"","action":""}],"checks":[""]}',
+].join('\n');
+function regroup_(body) {
+  if (!CFG.claudeKey) throw new Error('서버에 CLAUDE_API_KEY가 설정되지 않았습니다');
+  const sp = (body.speakers || []).map(x => ({ speaker: String(x.speaker || ''), text: String(x.text || '') })).filter(x => x.text);
+  if (!sp.length) throw new Error('「1. 개인별 발언 정리」가 비어 있습니다');
+  const mats = (body.materials || []).map((m, i) => '[자료 ' + (i + 1) + '] ' + String(m.title || '') + '\n' + (m.items || []).map(String).join('\n')).join('\n\n');
+  const input = [
+    '## speakers (사용자가 고친 최종본 — 이것을 따른다)', JSON.stringify(sp), '',
+    '## prevChecks (기존 확인 필요 사항)', JSON.stringify((body.checks || []).map(String)), '',
+    '## materials (첨부 자료 내용)', mats || '(없음)', '',
+    '## rawText (원본 채록문 — 참고만, speakers와 다르면 무시)', String(body.rawText || '(없음)').slice(0, 60000),
+  ].join('\n');
+  let parsed = null, lastErr = null;
+  for (let attempt = 0; attempt < 2 && !parsed; attempt++) {
+    const r = callClaude_([{ type: 'text', text: input }], attempt === 1, REGROUP_PROMPT);
+    if (r.stop === 'max_tokens') throw new Error('내용이 길어 AI 응답이 잘렸습니다');
+    try { parsed = parseJson_(r.text); } catch (e) { lastErr = e; }
+  }
+  if (!parsed) throw new Error('AI 응답을 해석하지 못했습니다: ' + (lastErr && lastErr.message));
+  const n = normalizeDoc_({ topics: parsed.topics, proposals: parsed.proposals, checks: parsed.checks });
+  return { topics: n.topics, proposals: n.proposals, checks: n.checks };
 }
 
 function parseJson_(raw) {

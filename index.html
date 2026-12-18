@@ -178,7 +178,7 @@
 const API_URL = 'https://script.google.com/macros/s/AKfycbx1EqEWcLeOX4ldD4JSwbm1pwFsgwBJHx6p1ozx5k2ThRUKI4WU1C5IzkByVg9l1p3x/exec';
 
 /* 앱 버전 — 고칠 때마다 올린다(상태.md 「현재 버전」과 같게) */
-const APP_VERSION = 'v3.12';
+const APP_VERSION = 'v3.13';
 document.getElementById('hVer').textContent = APP_VERSION;
 
 /* ───────── 상태 ───────── */
@@ -634,6 +634,28 @@ async function bulletizeSpeakers(){
     rerenderSections(); toast(n?`${n}명 바꿨습니다. 확인 후 저장하세요`:'바뀐 것이 없습니다');
   }catch(e){ toast(e.message); } finally{ busy(false); }
 }
+// v3.13: 고친 「1. 개인별 발언」으로 2~4단만 다시 정리. 결과는 화면에만 넣고, 저장은 사용자가 확인 후
+function regroupHtml(){
+  return `<div class="mat-up" style="margin:6px 0 14px;padding:10px;border:1px dashed var(--line,#ccc);border-radius:10px">
+    <button class="btn" style="padding:6px 12px;font-size:13px" onclick="regroupFromSpeakers()">고친 발언으로 2~4 다시 정리</button>
+    <p class="muted" style="margin:6px 0 0">위 발언을 고친 뒤 누르면, 고친 발언을 기준으로 「2. 주제별 정리」·「3. 종합 제안」·「4. 확인이 필요한 사항」만 AI가 새로 만듭니다. 1·5는 그대로이고, 결과를 확인한 뒤 「저장」을 눌러야 반영됩니다.</p>
+  </div>`;
+}
+async function regroupFromSpeakers(){
+  syncDraftFromForm();
+  const d=S.draft, sp=(d.speakers||[]).filter(v=>v.text);
+  if(!sp.length){ toast('「1. 개인별 발언 정리」가 비어 있습니다'); return; }
+  if(!confirm('고친 「1. 개인별 발언」을 기준으로 2. 주제별 정리 · 3. 종합 제안 · 4. 확인이 필요한 사항을 AI가 새로 만듭니다.\n2~4에 직접 고친 내용이 있으면 새 정리로 바뀝니다(저장 전이라 「취소」하면 원래대로).\n30초~1분 걸립니다. 진행할까요?')) return;
+  try{
+    busy(true,'고친 발언으로 2~4를 다시 정리하고 있습니다… (30초~1분)');
+    const r=await api('regroup',{speakers:sp, checks:d.checks||[], materials:(d.materials||[]).map(m=>({title:m.title,items:m.items})), rawText:d.rawText||''});
+    const x=r.result||{};
+    d.topics=x.topics||[]; d.proposals=x.proposals||[]; d.checks=x.checks||[];
+    rerenderSections();
+    const el=$('#el_topics'); if(el) el.previousElementSibling?.scrollIntoView({behavior:'smooth',block:'start'});
+    toast('2~4를 다시 정리했습니다. 확인 후 「저장」을 누르세요');
+  }catch(e){ toast(e.message); } finally{ busy(false); }
+}
 function rerenderSections(){ Object.keys(SEC).forEach(k=>{ $(`#el_${k}`).outerHTML=editListHtml(k,S.draft[k]||[]); }); }
 
 function formHtml(d, candidates, existingRelated, editMode){
@@ -656,7 +678,7 @@ function formHtml(d, candidates, existingRelated, editMode){
   </div>
   <div class="card">
     <h2>회의 내용</h2>
-    ${Object.entries(SEC).map(([k,name])=>`<div class="sec-label">${name}</div>${k==='speakers'?`<button class="btn" style="margin:0 0 8px 8px;padding:5px 10px;font-size:13px" onclick="bulletizeSpeakers()">AI로 개조식 바꾸기</button>`:''}${editListHtml(k,d[k]||[])}${k==='materials'&&editMode?matUploadHtml():''}`).join('')}
+    ${Object.entries(SEC).map(([k,name])=>`<div class="sec-label">${name}</div>${k==='speakers'?`<button class="btn" style="margin:0 0 8px 8px;padding:5px 10px;font-size:13px" onclick="bulletizeSpeakers()">AI로 개조식 바꾸기</button>`:''}${editListHtml(k,d[k]||[])}${k==='speakers'?regroupHtml():''}${k==='materials'&&editMode?matUploadHtml():''}`).join('')}
   </div>
 `;
 }
