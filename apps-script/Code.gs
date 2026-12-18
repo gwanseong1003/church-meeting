@@ -19,6 +19,9 @@ const PROPS = PropertiesService.getScriptProperties();
 const CFG = {
   appId: PROPS.getProperty('APP_ID') || 'GW',
   appPassword: PROPS.getProperty('APP_PASSWORD') || '',
+  // v3.12 관리자 모드. 비밀번호는 공개 저장소에 두지 않고 스크립트 속성 ADMIN_PASSWORD에만(없으면 관리자 로그인 꺼짐)
+  adminId: PROPS.getProperty('ADMIN_ID') || 'GWadmin',
+  adminPassword: PROPS.getProperty('ADMIN_PASSWORD') || '',
   claudeKey: PROPS.getProperty('CLAUDE_API_KEY') || '',
   claudeModel: PROPS.getProperty('CLAUDE_MODEL') || 'claude-sonnet-5-5',
   project: PROPS.getProperty('FIREBASE_PROJECT') || 'meeting-minutes-6ccd2',
@@ -52,6 +55,7 @@ function doPost(e) {
       case 'save':    return json_({ ok: true, id: saveDoc_(body) });
       case 'update':  return json_({ ok: true, id: updateDoc_(body) });
       case 'delete':  openDoc_(body.id, body.docPass); deleteDoc_(body.id); return json_({ ok: true });
+      case 'adminReset': return json_({ ok: true, item: adminReset_(body) });
       default:        return json_({ ok: false, error: '알 수 없는 요청: ' + action });
     }
   } catch (err) {
@@ -70,11 +74,40 @@ function json_(obj) {
 // ───────────────────────────── 인증 ─────────────────────────────
 
 function login_(body) {
+  // v3.12: 관리자 아이디면 관리자 로그인(대소문자 무시 — 폰 로그인 칸이 대문자로 바꿔 넣음)
+  if (CFG.adminPassword && String(body.id || '').trim().toLowerCase() === CFG.adminId.toLowerCase()) return adminLogin_(body);
   if (!CFG.appPassword) return { ok: false, error: '서버에 APP_PASSWORD가 설정되지 않았습니다' };
   if (String(body.id || '').trim() !== CFG.appId || String(body.pass || '') !== CFG.appPassword) {
     return { ok: false, error: '아이디 또는 비밀번호가 틀립니다' };
   }
   return { ok: true, token: makeToken_() };
+}
+
+// 관리자 로그인 5번 틀리면 10분 잠금
+function adminLogin_(body) {
+  const cache = CacheService.getScriptCache(), key = 'admin_fail';
+  const fails = Number(cache.get(key) || 0);
+  if (fails >= 5) return { ok: false, error: '관리자 비밀번호를 5번 틀려 10분 동안 로그인할 수 없습니다' };
+  if (!CFG.appPassword || String(body.pass || '') !== CFG.adminPassword) {
+    cache.put(key, String(fails + 1), 600);
+    return { ok: false, error: '아이디 또는 비밀번호가 틀립니다' };
+  }
+  cache.remove(key);
+  return { ok: true, token: makeToken_(), adminToken: makeAdminToken_(), admin: true };
+}
+function makeAdminToken_() {
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature('admin|' + CFG.adminId + '|' + CFG.adminPassword, 'meeting-minutes-admin-v1'));
+}
+function checkAdmin_(t) { return !!CFG.adminPassword && !!t && t === makeAdminToken_(); }
+// 관리자: 비공개 회의록의 비밀번호를 지워 공개로(내용은 그대로). 5회 실패 잠금도 푼다
+function adminReset_(body) {
+  if (!checkAdmin_(body.adminToken)) throw codeErr_('관리자 로그인이 필요합니다', 'ADMIN');
+  const doc = getDoc_(body.id);
+  if (doc.isPrivate) {
+    patchDoc_(doc.id, { isPrivate: false, passHash: '' });
+    CacheService.getScriptCache().remove('pf_' + doc.id);
+  }
+  return { id: doc.id, isPrivate: false };
 }
 
 function makeToken_() {
@@ -596,3 +629,4 @@ function testConnection() {
   Logger.log('Firestore 연결 성공. 회의록 ' + items.length + '건 조회');
   Logger.log('드라이브 폴더: ' + rootFolder_().getName());
 }
+

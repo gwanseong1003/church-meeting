@@ -114,6 +114,10 @@
   .tag.dept{background:#ece7f6;color:#5a3f8f}
   .tag.lock{background:#f1e9e7;color:var(--danger)}
   .list-item.locked .t{color:var(--muted)}
+  .admin-badge{margin-left:8px;font-size:12px;font-weight:600;color:#fff;background:#b54708;border-radius:999px;padding:2px 8px;vertical-align:middle}
+  .list-item.locked{display:flex;align-items:center;gap:8px}
+  .list-item.locked .t{flex:1}
+  .btn-reset{border:1px solid #b54708;color:#b54708;background:#fff;border-radius:8px;padding:5px 10px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
   .list-item .no{display:inline-block;min-width:2.2em;margin-right:6px;color:var(--muted);font-weight:500;font-size:13px;font-variant-numeric:tabular-nums}
   .dept-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .lock-hint{font-size:12px;color:var(--muted);margin:4px 0 0}
@@ -161,7 +165,7 @@
 </head>
 <body>
 <header>
-  <h1><span id="hTitle">높은뜻안성교회 회의록</span><span class="ver" id="hVer"></span></h1>
+  <h1><span id="hTitle">높은뜻안성교회 회의록</span><span class="ver" id="hVer"></span><span class="admin-badge hidden" id="hAdmin">관리자</span></h1>
   <button id="hBack" class="hidden" onclick="go('list')">목록</button>
   <button id="hLogout" class="hidden" onclick="logout()">로그아웃</button>
 </header>
@@ -174,12 +178,13 @@
 const API_URL = 'https://script.google.com/macros/s/AKfycbx1EqEWcLeOX4ldD4JSwbm1pwFsgwBJHx6p1ozx5k2ThRUKI4WU1C5IzkByVg9l1p3x/exec';
 
 /* 앱 버전 — 고칠 때마다 올린다(상태.md 「현재 버전」과 같게) */
-const APP_VERSION = 'v3.11';
+const APP_VERSION = 'v3.12';
 document.getElementById('hVer').textContent = APP_VERSION;
 
 /* ───────── 상태 ───────── */
 const S = {
   token: localStorage.getItem('mm_token') || '',
+  adminToken: localStorage.getItem('mm_admin') || '',   // v3.12 관리자 모드
   items: [],
   current: null,
   draft: null,       // 새 회의록 / 수정 중인 데이터
@@ -241,6 +246,7 @@ async function api(action, payload={}){
   const data = await res.json();
   if (!data.ok) {
     if (data.code === 'AUTH') { logout(false); throw new Error('다시 로그인해주세요'); }
+    if (data.code === 'ADMIN') { S.adminToken=''; localStorage.removeItem('mm_admin'); $('#hAdmin').classList.add('hidden'); }
     const err=new Error(data.error || '요청 실패'); err.code=data.code; throw err;
   }
   return data;
@@ -263,12 +269,15 @@ function go(view, arg, fromPop){
   S.view = view; S.arg = arg;
   $('#hBack').classList.toggle('hidden', view==='list' || view==='login');
   $('#hLogout').classList.toggle('hidden', view==='login');
+  $('#hAdmin').classList.toggle('hidden', view==='login' || !S.adminToken);
   window.scrollTo(0,0);
   ({login:renderLogin, list:renderList, new:renderNew, review:renderReview, detail:renderDetail, edit:renderEdit})[view](arg);
 }
 function logout(ask=true){
   if (ask && !confirm('로그아웃할까요?')) return;
-  S.token=''; localStorage.removeItem('mm_token'); go('login');
+  S.token=''; localStorage.removeItem('mm_token');
+  S.adminToken=''; localStorage.removeItem('mm_admin');
+  go('login');
 }
 
 // v3.7: 바로가기 설치 버튼(v3.5~3.6) 삭제. 예전에 등록된 서비스 워커는 지운다
@@ -283,7 +292,7 @@ function renderLogin(){
     <label>아이디</label><input type="text" id="lid" autocomplete="username" autocapitalize="characters">
     <label>비밀번호</label><input type="password" id="lpw" autocomplete="current-password">
     <div class="actions"><button class="btn primary block" onclick="doLogin()">들어가기</button></div>
-    <p class="muted" style="margin-top:14px">공용 계정으로 들어간 뒤 회의록마다 기록자 이름을 적습니다.</p>
+    <p class="muted" style="margin-top:14px">공용 계정으로 들어간 뒤 회의록마다 기록자 이름을 적습니다.<br>관리자는 관리자 아이디로 들어가면 관리자 모드(비공개 회의록 비밀번호 초기화)가 됩니다.</p>
   </div>`;
   $('#lpw').addEventListener('keydown', e=>{ if(e.key==='Enter') doLogin(); });
 }
@@ -292,6 +301,8 @@ async function doLogin(){
     busy(true,'확인 중…');
     const r = await api('login',{id:$('#lid').value, pass:$('#lpw').value});
     S.token=r.token; localStorage.setItem('mm_token', r.token);
+    S.adminToken=r.adminToken||''; S.adminToken?localStorage.setItem('mm_admin', S.adminToken):localStorage.removeItem('mm_admin');
+    if(S.adminToken) toast('관리자 모드로 들어왔습니다');
     go('list');
   }catch(e){ toast(e.message); } finally{ busy(false); }
 }
@@ -346,6 +357,7 @@ function drawList(){
   $('#listBox').innerHTML = rows.map(d=>{
     if(d.isPrivate) return `<div class="list-item locked" onclick="go('detail','${d.id}')">
       <div class="t"><span class="no">${d._no}.</span>🔒 ${esc([d.dept||'부서 미지정', fmtDate(d.date)].join(' · '))}</div>
+      ${S.adminToken?`<button class="btn-reset" onclick="event.stopPropagation();adminReset('${d.id}')">비밀번호 초기화</button>`:''}
     </div>`;
     return `<div class="list-item" onclick="go('detail','${d.id}')">
       <div class="t"><span class="no">${d._no}.</span>${esc(d.title)}</div>
@@ -741,12 +753,24 @@ function renderUnlock(id, msg){
     <label>비밀번호</label><input type="password" id="uPass" autocomplete="off">
     ${msg?`<p style="color:var(--danger);font-size:13px;margin:6px 0 0">${esc(msg)}</p>`:''}
     <div class="actions"><button class="btn" onclick="go('list')">목록</button><button class="btn primary" style="flex:1" onclick="unlockDoc('${id}')">열기</button></div>
+    ${S.adminToken?`<div class="actions"><button class="btn-reset" style="flex:1;padding:10px" onclick="adminReset('${id}',true)">관리자: 비밀번호 초기화</button></div>`:''}
   </div>`;
   const u=$('#uPass'); u.focus(); u.addEventListener('keydown',e=>{ if(e.key==='Enter') unlockDoc(id); });
 }
 function unlockDoc(id){
   const p=$('#uPass').value.trim(); if(!p){ toast('비밀번호를 넣어주세요'); return; }
   S.pass[id]=p; S.pass._tried=id; renderDetail(id);
+}
+// v3.12 관리자: 비공개 회의록의 비밀번호를 지워 공개로(내용은 그대로). 다시 잠그려면 수정 화면에서 새 비밀번호
+async function adminReset(id, open){
+  const it=S.items.find(x=>x.id===id)||{};
+  if(!confirm(`「${[it.dept||'부서 미지정', fmtDate(it.date)].join(' · ')}」 회의록의 비밀번호를 지워 공개로 바꿉니다.\n내용은 그대로이고, 다시 잠그려면 수정 화면에서 새 비밀번호를 넣으세요.\n계속할까요?`)) return;
+  try{
+    busy(true,'초기화 중…');
+    await api('adminReset',{id, adminToken:S.adminToken});
+    delete S.pass[id]; toast('비밀번호를 지웠습니다. 이제 공개 회의록입니다');
+    open?renderDetail(id):renderList();
+  }catch(e){ toast(e.message); } finally{ busy(false); }
 }
 async function delDoc(id){
   if(!confirm('이 회의록을 삭제할까요? 되돌릴 수 없습니다.')) return;
